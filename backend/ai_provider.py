@@ -2,7 +2,7 @@ import json
 import re
 import os
 from typing import Any, Protocol, Optional
-import google.generativeai as genai
+from google import genai
 from groq import Groq
 from config import config
 
@@ -31,19 +31,22 @@ def _parse_json(text: str) -> dict[str, Any]:
 
 class GeminiProvider:
     def __init__(self, api_key: str, model_name: str):
-        genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel(model_name)
+        # Modern, supported SDK (google-genai). Replaces the deprecated
+        # google-generativeai package.
+        self.client = genai.Client(api_key=api_key)
+        self.model_name = model_name
 
     def generate_content(self, prompt: str, is_json: bool = True) -> dict[str, Any]:
-        generation_config = {}
+        config: dict[str, Any] = {}
         if is_json:
-            generation_config["response_mime_type"] = "application/json"
-        
-        response = self.model.generate_content(
-            prompt,
-            generation_config=generation_config
+            config["response_mime_type"] = "application/json"
+
+        response = self.client.models.generate_content(
+            model=self.model_name,
+            contents=prompt,
+            config=config,
         )
-        
+
         if is_json:
             return _parse_json(response.text)
         return {"text": response.text}
