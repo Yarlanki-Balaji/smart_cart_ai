@@ -3,7 +3,6 @@
 import { AnimatePresence, motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import Script from "next/script";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AICard } from "@/components/AICard";
@@ -13,11 +12,9 @@ import { DemoChips } from "@/components/DemoChips";
 import { RemindersPanel, type ReminderItem } from "@/components/RemindersPanel";
 import { StoreNav, type NavLine } from "@/components/StoreNav";
 import { ScannerView } from "@/components/ScannerView";
-import { QRDisplay } from "@/components/QRDisplay";
-import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { API_BASE } from "@/lib/config";
+import { API_BASE, HAS_BACKEND } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import {
   cartSubtotal,
@@ -29,12 +26,14 @@ import {
 } from "@/lib/cart";
 import {
   type AISuggestionRow,
+  type ProductRow,
   findProductByNameLike,
   getProduct,
   insertCartItem,
   subscribeToSuggestions,
   supabase,
 } from "@/lib/supabase";
+import { generateLocalSuggestion } from "@/lib/suggestions";
 
 interface ScanApiResponse {
   id: string | null;
@@ -84,7 +83,6 @@ export default function ScannerPage() {
   const router = useRouter();
   const [cart, setCart] = useState<LocalCartItem[]>([]);
   const [manual, setManual] = useState("");
-  const [quaggaReady, setQuaggaReady] = useState(false);
   const [cameraOn, setCameraOn] = useState(true);
   const [suggestions, setSuggestions] = useState<SuggestionEntry[]>([]);
   const [mounted, setMounted] = useState(false);
@@ -115,12 +113,14 @@ export default function ScannerPage() {
     const diet = prefs.diet ?? "balanced";
 
     try {
-      if (!supabase) {
-        toast.error("Supabase is not configured.");
+      let productRow: ProductRow;
+      try {
+        productRow = await getProduct(barcode);
+      } catch {
+        toast.error(`Unknown barcode: ${barcode}`);
         return;
       }
 
-      const productRow = await getProduct(barcode);
       const cartItemId = await insertCartItem(prefs.session, barcode);
 
       const prev = loadCart();
@@ -137,26 +137,39 @@ export default function ScannerPage() {
       setCart(nextCart);
       const spent = cartSubtotal(nextCart);
 
-      const res = await fetch(`${API_BASE}/api/scan`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          cart_item_id: cartItemId,
-          barcode,
-          session_id: prefs.session,
-          budget,
-          diet_goal: diet,
-          cart_total: spent,
-        }),
-      });
+      const localRow = (): AISuggestionRow =>
+        generateLocalSuggestion(
+          productRow,
+          cartItemId,
+          { budget, diet, cartTotal: spent },
+          new Set(nextCart.map((i) => i.name))
+        );
 
-      if (!res.ok) {
-        const errText = await res.text();
-        throw new Error(errText || res.statusText);
+      let row: AISuggestionRow;
+      if (HAS_BACKEND) {
+        // Real backend (Gemini/Groq) — fall back to the local engine on any error.
+        try {
+          const res = await fetch(`${API_BASE}/api/scan`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              cart_item_id: cartItemId,
+              barcode,
+              session_id: prefs.session,
+              budget,
+              diet_goal: diet,
+              cart_total: spent,
+            }),
+          });
+          if (!res.ok) throw new Error(await res.text());
+          row = toSuggestionRow((await res.json()) as ScanApiResponse);
+        } catch {
+          row = localRow();
+        }
+      } else {
+        row = localRow();
       }
 
-      const data = (await res.json()) as ScanApiResponse;
-      const row = toSuggestionRow(data);
       if (row.id && !seenSuggestionIds.current.has(row.id)) {
         seenSuggestionIds.current.add(row.id);
         setSuggestions((s) => [
@@ -238,7 +251,7 @@ export default function ScannerPage() {
           }
         }
         if (!cancelled) setReminders(out);
-      } catch (e) {
+      } catch {
         // Silent fail for reminders
       }
     }
@@ -259,9 +272,6 @@ export default function ScannerPage() {
 
   const budget = mounted ? loadSessionPrefs().budget ?? 500 : 500;
   const subtotal = cartSubtotal(cart);
-  const gst = subtotal * 0.05;
-  const total = subtotal + gst;
-  const aiSavings = cart.reduce((s, i) => s + (i.swapSaved ?? 0), 0);
 
   const removeLine = (cartItemId: string) => {
     setCart((prev) => {
@@ -330,13 +340,6 @@ export default function ScannerPage() {
 
   return (
     <div className="min-h-dvh bg-[#030303] pb-28 text-[#E3F2FD]">
-      <Script
-        src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"
-        strategy="afterInteractive"
-        onLoad={() => setQuaggaReady(true)}
-        onError={() => toast.error("Failed to load barcode scanner script.")}
-      />
-
       <header className="sticky top-0 z-20 border-b border-white/[0.06] bg-[#030303]/90 px-4 py-3 backdrop-blur-md">
         <div className="mx-auto flex max-w-3xl flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
@@ -361,11 +364,7 @@ export default function ScannerPage() {
           animate={{ opacity: 1, y: 0 }}
           className="space-y-4"
         >
-          <ScannerView
-            quaggaReady={quaggaReady}
-            onBarcode={onBarcode}
-            active={cameraOn}
-          />
+          <ScannerView onBarcode={onBarcode} active={cameraOn} />
 
           <div className="flex flex-col gap-2 sm:flex-row">
             <Input

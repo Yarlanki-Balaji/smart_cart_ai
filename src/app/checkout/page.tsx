@@ -3,8 +3,7 @@
 import { motion } from "framer-motion";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import Script from "next/script";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { QRDisplay } from "@/components/QRDisplay";
 import { Badge } from "@/components/ui/badge";
@@ -16,12 +15,10 @@ import {
   computeHealthCompliance,
   loadCart,
   loadSessionPrefs,
-  mergeCartLine,
   saveCart,
   saveInsightsSnapshot,
   type LocalCartItem,
 } from "@/lib/cart";
-import { findProductByNameLike, getProduct, insertCartItem, supabase } from "@/lib/supabase";
 
 const USE_REAL_PAYMENT = false;
 
@@ -30,7 +27,6 @@ export default function CheckoutPage() {
   const [cart, setCart] = useState<LocalCartItem[]>([]);
   const [paying, setPaying] = useState(false);
   const [success, setSuccess] = useState(false);
-  const [qrReady, setQrReady] = useState(false);
   const [orderId] = useState(() => crypto.randomUUID());
 
   useEffect(() => {
@@ -93,13 +89,6 @@ export default function CheckoutPage() {
 
   return (
     <div className="min-h-dvh bg-[#030303] px-4 py-8 text-[#E3F2FD]">
-      <Script
-        src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"
-        strategy="afterInteractive"
-        onLoad={() => setQrReady(true)}
-        onError={() => toast.error("Failed to load QR library.")}
-      />
-
       <div className="mx-auto max-w-lg space-y-6">
         <motion.div
           initial={{ opacity: 0, y: 12 }}
@@ -163,7 +152,7 @@ export default function CheckoutPage() {
           <h2 className="mb-4 text-sm font-semibold text-[#E3F2FD]">
             Pay with QR
           </h2>
-          <QRDisplay qrReady={qrReady} payload={qrPayload} />
+          <QRDisplay payload={qrPayload} />
         </motion.div>
 
         <motion.div

@@ -22,7 +22,10 @@ export function AICard({
 }: AICardProps) {
   const [remaining, setRemaining] = useState(1);
   const dismissRef = useRef(onDismiss);
-  dismissRef.current = onDismiss;
+
+  useEffect(() => {
+    dismissRef.current = onDismiss;
+  }, [onDismiss]);
 
   useEffect(() => {
     const start = Date.now();

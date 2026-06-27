@@ -1,4 +1,5 @@
 import { createClient, type RealtimeChannel } from "@supabase/supabase-js";
+import { localFindByNameLike, localGetProduct } from "./products";
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -11,6 +12,9 @@ export const supabase =
         },
       })
     : null;
+
+/** True when a real Supabase project is configured (vs. local demo mode). */
+export const HAS_SUPABASE = supabase !== null;
 
 export interface ProductRow {
   barcode: string;
@@ -30,7 +34,10 @@ export interface ProductRow {
 
 export async function getProduct(barcode: string): Promise<ProductRow> {
   if (!supabase) {
-    throw new Error("Supabase is not configured");
+    // Local demo mode: look the product up in the bundled catalog.
+    const local = localGetProduct(barcode);
+    if (!local) throw new Error("Product not found");
+    return local;
   }
   const { data, error } = await supabase
     .from("products")
@@ -45,7 +52,7 @@ export async function findProductByNameLike(
   fragment: string
 ): Promise<ProductRow | null> {
   if (!supabase) {
-    throw new Error("Supabase is not configured");
+    return localFindByNameLike(fragment);
   }
   const full = fragment.trim();
   if (!full) return null;
@@ -73,7 +80,8 @@ export async function insertCartItem(
   barcode: string
 ): Promise<string> {
   if (!supabase) {
-    throw new Error("Supabase is not configured");
+    // Local demo mode: synthesize a client-side cart item id.
+    return crypto.randomUUID();
   }
   const { data, error } = await supabase
     .from("cart_items")

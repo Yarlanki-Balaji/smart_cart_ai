@@ -2,117 +2,96 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
+import { BrowserMultiFormatReader, type IScannerControls } from "@zxing/browser";
+import { BarcodeFormat, DecodeHintType } from "@zxing/library";
 import { cn } from "@/lib/utils";
 
-declare global {
-  interface Window {
-    Quagga?: {
-      init: (
-        config: Record<string, unknown>,
-        cb: (err?: unknown) => void
-      ) => void;
-      start: () => void;
-      stop: () => void;
-      onDetected: (cb: (data: { codeResult: { code: string } }) => void) => void;
-      offDetected: (cb: (data: { codeResult: { code: string } }) => void) => void;
-    };
-  }
-}
-
 interface ScannerViewProps {
-  quaggaReady: boolean;
   onBarcode: (code: string) => void;
   active: boolean;
   className?: string;
 }
 
-export function ScannerView({
-  quaggaReady,
-  onBarcode,
-  active,
-  className,
-}: ScannerViewProps) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  const handlerRef = useRef<
-    ((d: { codeResult: { code: string } }) => void) | undefined
-  >(undefined);
+/** Formats we care about: 1D grocery barcodes + 2D QR codes. */
+const FORMATS = [
+  BarcodeFormat.EAN_13,
+  BarcodeFormat.EAN_8,
+  BarcodeFormat.UPC_A,
+  BarcodeFormat.UPC_E,
+  BarcodeFormat.CODE_128,
+  BarcodeFormat.CODE_39,
+  BarcodeFormat.QR_CODE,
+];
+
+/**
+ * Camera scanner powered by ZXing (bundled — no external CDN). Decodes both
+ * product barcodes (EAN/UPC/Code128) and QR codes continuously from the rear
+ * camera. Falls back to a friendly message when the camera is unavailable or
+ * permission is denied; the page always offers manual entry + demo chips.
+ */
+export function ScannerView({ onBarcode, active, className }: ScannerViewProps) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const onBarcodeRef = useRef(onBarcode);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState(false);
 
   useEffect(() => {
-    if (!active || !quaggaReady || !hostRef.current) return;
-    const host = hostRef.current;
-    const Quagga = window.Quagga;
-    if (!Quagga) {
-      setError("Scanner library not loaded");
-      return;
-    }
+    onBarcodeRef.current = onBarcode;
+  }, [onBarcode]);
 
-    const onDetected = (data: { codeResult: { code: string } }) => {
-      const code = data?.codeResult?.code;
-      if (code) {
-        setFlash(true);
-        setTimeout(() => setFlash(false), 150);
-        onBarcode(code);
-      }
-    };
-    handlerRef.current = onDetected;
+  useEffect(() => {
+    if (!active || !videoRef.current) return;
 
-    Quagga.init(
-      {
-        inputStream: {
-          name: "Live",
-          type: "LiveStream",
-          target: host,
-          constraints: {
-            width: { min: 480, ideal: 1280, max: 1920 },
-            height: { min: 360, ideal: 720, max: 1080 },
-            facingMode: "environment",
-            focusMode: "continuous",
-          },
-        },
-        locator: {
-          patchSize: "medium",
-          halfSample: true,
-        },
-        numOfWorkers: 2,
-        frequency: 8,
-        decoder: {
-          readers: [
-            "code_128_reader",
-            "ean_reader",
-            "ean_8_reader",
-            "upc_reader",
-            "upc_e_reader",
-          ],
-        },
-        locate: true,
-      },
-      (err?: unknown) => {
-        if (err) {
-          setError("Camera unavailable — use manual entry or demo chips.");
+    let controls: IScannerControls | undefined;
+    let cancelled = false;
+
+    const hints = new Map();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, FORMATS);
+    hints.set(DecodeHintType.TRY_HARDER, true);
+    const reader = new BrowserMultiFormatReader(hints);
+
+    reader
+      .decodeFromConstraints(
+        { video: { facingMode: { ideal: "environment" } } },
+        videoRef.current,
+        (result) => {
+          if (!result) return; // per-frame "no code found" — ignore
+          const code = result.getText();
+          if (code) {
+            setFlash(true);
+            window.setTimeout(() => setFlash(false), 150);
+            onBarcodeRef.current(code);
+          }
+        }
+      )
+      .then((c) => {
+        if (cancelled) {
+          c.stop();
           return;
         }
-        try {
-          Quagga.onDetected(onDetected);
-          Quagga.start();
-        } catch {
-          setError("Could not start camera.");
+        controls = c;
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        const name = err instanceof Error ? err.name : "";
+        if (name === "NotAllowedError" || name === "PermissionDeniedError") {
+          setError("Camera permission denied — use manual entry or demo chips.");
+        } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
+          setError("No camera found — use manual entry or demo chips.");
+        } else {
+          setError("Camera unavailable — use manual entry or demo chips.");
         }
-      }
-    );
+      });
 
     return () => {
+      cancelled = true;
       try {
-        if (handlerRef.current) {
-          Quagga.offDetected(handlerRef.current);
-        }
-        Quagga.stop();
+        controls?.stop();
       } catch {
         /* ignore */
       }
     };
-  }, [active, quaggaReady, onBarcode]);
+  }, [active]);
 
   return (
     <div
@@ -121,8 +100,14 @@ export function ScannerView({
         className
       )}
     >
-      <div ref={hostRef} className="absolute inset-0 [&_video]:h-full [&_video]:w-full [&_video]:object-cover [&_canvas]:hidden" />
-      
+      <video
+        ref={videoRef}
+        className="absolute inset-0 h-full w-full object-cover"
+        muted
+        playsInline
+        autoPlay
+      />
+
       <AnimatePresence>
         {flash && (
           <motion.div
