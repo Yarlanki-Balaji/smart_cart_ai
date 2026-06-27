@@ -1,7 +1,7 @@
 """Shared fixtures for API tests."""
 
 import json
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +11,9 @@ import main
 
 @pytest.fixture
 def client() -> TestClient:
+    # Reset cached singletons before each test
+    main._supabase = None
+    main._ai_provider = None
     return TestClient(main.app)
 
 
@@ -32,21 +35,19 @@ def sample_product(barcode: str = "1000000000001") -> dict:
     }
 
 
-def sample_gemini_scan_json() -> str:
-    return json.dumps(
-        {
-            "warning": "High salt for your weight-loss goal.",
-            "swap": {
-                "name": "Store Brand Chips",
-                "price": 70,
-                "reason": "Lower sodium",
-                "aisle": 3,
-            },
-            "combo_offer": "Add cola for 10% off both.",
-            "deal_alert": None,
-            "reminder": None,
-        }
-    )
+def sample_ai_scan_response() -> dict:
+    return {
+        "warning": "High salt for your weight-loss goal.",
+        "swap": {
+            "name": "Store Brand Chips",
+            "price": 70,
+            "reason": "Lower sodium",
+            "aisle": 3,
+        },
+        "combo_offer": "Add cola for 10% off both.",
+        "deal_alert": None,
+        "reminder": None,
+    }
 
 
 def make_mock_supabase(insert_data: list | None = None):
@@ -63,13 +64,21 @@ def make_mock_supabase(insert_data: list | None = None):
     return mock_sb
 
 
+def make_mock_ai_provider(response_dict: dict | None = None):
+    """Create a mock AIProvider that returns the given dict from generate_content."""
+    if response_dict is None:
+        response_dict = sample_ai_scan_response()
+    mock_provider = MagicMock()
+    mock_provider.generate_content.return_value = response_dict
+    return mock_provider
+
+
 @pytest.fixture
 def scan_mocks(monkeypatch):
-    """Patches Gemini model, fetch_product, and Supabase for a successful /api/scan."""
-    monkeypatch.setattr(main, "GEMINI_API_KEY", "test-gemini-key")
-    mock_model = MagicMock()
-    mock_model.generate_content.return_value.text = sample_gemini_scan_json()
-    monkeypatch.setattr(main, "model", mock_model)
+    """Patches AI provider, fetch_product, and Supabase for a successful /api/scan."""
+    mock_provider = make_mock_ai_provider()
+    monkeypatch.setattr(main, "_ai_provider", mock_provider)
+
     monkeypatch.setattr(
         main,
         "fetch_product",
@@ -77,4 +86,4 @@ def scan_mocks(monkeypatch):
     )
     mock_sb = make_mock_supabase()
     monkeypatch.setattr(main, "get_supabase", lambda: mock_sb)
-    return {"model": mock_model, "supabase": mock_sb}
+    return {"provider": mock_provider, "supabase": mock_sb}

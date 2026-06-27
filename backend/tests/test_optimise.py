@@ -1,4 +1,4 @@
-"""POST /api/optimise-cart — mocked Gemini only."""
+"""POST /api/optimise-cart — mocked AI provider only."""
 
 import json
 from unittest.mock import MagicMock
@@ -7,23 +7,23 @@ import pytest
 from fastapi.testclient import TestClient
 
 import main
+from tests.conftest import make_mock_ai_provider
 
 
-def test_optimise_cart_success(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "GEMINI_API_KEY", "x")
-    mock_model = MagicMock()
-    mock_model.generate_content.return_value.text = json.dumps(
-        {
-            "suggestions": [
-                {
-                    "action": "remove",
-                    "item": "Soda",
-                    "reason": "Over budget and high sugar.",
-                }
-            ]
-        }
-    )
-    monkeypatch.setattr(main, "model", mock_model)
+def test_optimise_cart_success(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    response_data = {
+        "suggestions": [
+            {
+                "action": "remove",
+                "item": "Soda",
+                "reason": "Over budget and high sugar.",
+            }
+        ]
+    }
+    mock_provider = make_mock_ai_provider(response_data)
+    monkeypatch.setattr(main, "_ai_provider", mock_provider)
 
     body = {
         "budget": 200,
@@ -42,11 +42,11 @@ def test_optimise_cart_success(client: TestClient, monkeypatch: pytest.MonkeyPat
     assert data["suggestions"][0]["action"] == "remove"
 
 
-def test_optimise_cart_empty_suggestions(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "GEMINI_API_KEY", "x")
-    mock_model = MagicMock()
-    mock_model.generate_content.return_value.text = json.dumps({"suggestions": []})
-    monkeypatch.setattr(main, "model", mock_model)
+def test_optimise_cart_empty_suggestions(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mock_provider = make_mock_ai_provider({"suggestions": []})
+    monkeypatch.setattr(main, "_ai_provider", mock_provider)
 
     response = client.post(
         "/api/optimise-cart",
@@ -60,10 +60,8 @@ def test_optimise_cart_empty_suggestions(client: TestClient, monkeypatch: pytest
 def test_optimise_malformed_ai_response_defaults_to_empty_list(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(main, "GEMINI_API_KEY", "x")
-    mock_model = MagicMock()
-    mock_model.generate_content.return_value.text = json.dumps({"suggestions": "not-a-list"})
-    monkeypatch.setattr(main, "model", mock_model)
+    mock_provider = make_mock_ai_provider({"suggestions": "not-a-list"})
+    monkeypatch.setattr(main, "_ai_provider", mock_provider)
 
     response = client.post(
         "/api/optimise-cart",
@@ -73,13 +71,17 @@ def test_optimise_malformed_ai_response_defaults_to_empty_list(
     assert response.json()["suggestions"] == []
 
 
-def test_optimise_requires_gemini(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(main, "GEMINI_API_KEY", None)
-    monkeypatch.setattr(main, "model", None)
+def test_optimise_requires_ai_provider(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(main, "_ai_provider", None)
+    monkeypatch.setattr(
+        main, "get_provider", lambda: (_ for _ in ()).throw(ValueError("No AI key set"))
+    )
 
     response = client.post(
         "/api/optimise-cart",
         json={"budget": 100, "diet_goal": "balanced", "cart": []},
     )
     assert response.status_code == 500
-    assert "GEMINI_API_KEY" in response.json()["detail"]
+    assert "AI Provider error" in response.json()["detail"]

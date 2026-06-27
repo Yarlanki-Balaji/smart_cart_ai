@@ -1,6 +1,7 @@
 """Health endpoint — no external services required."""
 
 from fastapi.testclient import TestClient
+from config import config
 
 
 def test_health_returns_ok(client: TestClient) -> None:
@@ -8,7 +9,8 @@ def test_health_returns_ok(client: TestClient) -> None:
     assert response.status_code == 200
     data = response.json()
     assert data["status"] == "ok"
-    assert data["model"] == "gemini-1.5-flash"
+    assert data["provider"] == config.AI_PROVIDER
+    assert "model" in data
 
 
 def test_health_is_get_only(client: TestClient) -> None:

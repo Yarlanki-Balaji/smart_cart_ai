@@ -1,3 +1,4 @@
+
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -19,13 +20,21 @@ const venvScripts = [
 
 for (const venvPath of venvScripts) {
   if (fs.existsSync(venvPath)) {
-    backendCmd = venvPath;
+    backendCmd = `"${venvPath}"`;
     break;
   }
 }
 
+// Fallback to `uv` if uv.lock exists
+if (backendCmd === 'uvicorn' && fs.existsSync(path.join(backendDir, 'uv.lock'))) {
+  backendCmd = 'uv run uvicorn';
+} else if (backendCmd === 'uvicorn') {
+  // Otherwise try calling global uvicorn
+  backendCmd = '"uvicorn"';
+}
+
 console.log(`🚀 Starting Backend with: ${backendCmd}`);
-const backend = spawn(`"${backendCmd}"`, backendArgs, {
+const backend = spawn(backendCmd, backendArgs, {
   cwd: backendDir,
   stdio: 'inherit',
   shell: true,
